@@ -21,13 +21,18 @@ wss.on('connection', (ws) => {
         else if (data.action === 'join_room') {
             const room = rooms[data.code];
             if (room) {
-                const player = { id: Date.now().toString(), name: data.name, team: 'Kein Team', ws: ws };
+                const player = { id: Date.now().toString() + Math.random().toString().slice(2,5), name: data.name, team: 0, finishedTime: null, ws: ws };
                 room.players.push(player);
                 ws.roomCode = data.code;
                 ws.playerId = player.id;
-                broadcastLobby(data.code);
+                ws.send(JSON.stringify({ action: 'joined_success', myId: player.id }));
+                broadcastRoom(data.code);
+            } else {
+                // NEU: Fehlermeldung zurückschicken, wenn der Raum nicht existiert!
+                ws.send(JSON.stringify({ action: 'join_error', message: 'Raum existiert nicht!' }));
             }
         }
+
 
         // 3. Handy teilt Spieler einem Team zu
         else if (data.action === 'set_team' && ws.isHost) {
