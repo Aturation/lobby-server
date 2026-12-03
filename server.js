@@ -18,19 +18,28 @@ wss.on('connection', (ws) => {
         }
 
         // 2. iPad tritt Raum bei (inklusive Prüfung, ob der Code existiert!)
+                // 2. iPad tritt Raum bei (inklusive Prüfung auf Code & doppelte Namen!)
         else if (data.action === 'join_room') {
             const room = rooms[data.code];
             if (room) {
-                const player = { id: Date.now().toString() + Math.random().toString().slice(2,5), name: data.name, team: 0, finishedTime: null, ws: ws };
-                room.players.push(player);
-                ws.roomCode = data.code;
-                ws.playerId = player.id;
-                ws.send(JSON.stringify({ action: 'joined_success', myId: player.id }));
-                broadcastRoom(data.code);
+                // Prüfen, ob schon ein Spieler im Raum denselben Namen hat (Groß-/Kleinschreibung egal)
+                const nameTaken = room.players.some(p => p.name.toLowerCase() === data.name.trim().toLowerCase());
+                
+                if (nameTaken) {
+                    ws.send(JSON.stringify({ action: 'join_error', message: 'Name schon vergeben!' }));
+                } else {
+                    const player = { id: Date.now().toString() + Math.random().toString().slice(2,5), name: data.name.trim(), team: 0, finishedTime: null, ws: ws };
+                    room.players.push(player);
+                    ws.roomCode = data.code;
+                    ws.playerId = player.id;
+                    ws.send(JSON.stringify({ action: 'joined_success', myId: player.id }));
+                    broadcastRoom(data.code);
+                }
             } else {
                 ws.send(JSON.stringify({ action: 'join_error', message: 'Raum existiert nicht!' }));
             }
         }
+
 
         // 3. Handy schickt alle in den Kästchen-Raum (mit X Kästchen)
         else if (data.action === 'goto_team_select' && ws.isHost) {
