@@ -1,7 +1,7 @@
 const WebSocket = require('ws');
 const wss = new WebSocket.Server({ port: process.env.PORT || 8080 });
 
-// rooms[code] = { host: ws, teamCount: 2, players: [ {id, name, team, finishedTime, ws} ] }
+// rooms[code] = { host: ws, phase: 'lobby', teamCount: 2, players: [ {id, name, team, finishedTime, ws} ] }
 const rooms = {};
 
 wss.on('connection', (ws) => {
@@ -11,47 +11,49 @@ wss.on('connection', (ws) => {
         // 1. Handy erstellt Raum
         if (data.action === 'create_room') {
             const code = Math.random().toString(36).substring(2, 6).toUpperCase();
-            rooms[code] = { host: ws, teamCount: 2, players: [] };
+            rooms[code] = { host: ws, phase: 'lobby', teamCount: 2, players: [] };
             ws.roomCode = code;
             ws.isHost = true;
             ws.send(JSON.stringify({ action: 'room_created', code: code }));
         }
 
-        // 2. iPad tritt Raum bei (inklusive Prüfung, ob der Code existiert!)
-                // 2. iPad tritt Raum bei (inklusive Prüfung auf Code & doppelte Namen!)
+        // 2. iPad tritt Raum bei (prüft Code, ob Lobby noch offen ist & doppelte Namen!)
         else if (data.action === 'join_room') {
             const room = rooms[data.code];
-            if (room) {
-                // Prüfen, ob schon ein Spieler im Raum denselben Namen hat (Groß-/Kleinschreibung egal)
-                const nameTaken = room.players.some(p => p.name.toLowerCase() === data.name.trim().toLowerCase());
-                
-                if (nameTaken) {
-                    ws.send(JSON.stringify({ action: 'join_error', message: 'Name schon vergeben!' }));
-                } else {
-                    const player = { id: Date.now().toString() + Math.random().toString().slice(2,5), name: data.name.trim(), team: 0, finishedTime: null, ws: ws };
-                    room.players.push(player);
-                    ws.roomCode = data.code;
-                    ws.playerId = player.id;
-                    ws.send(JSON.stringify({ action: 'joined_success', myId: player.id }));
-                    broadcastRoom(data.code);
-                }
-            } else {
+            if (!room) {
                 ws.send(JSON.stringify({ action: 'join_error', message: 'Raum existiert nicht!' }));
+                return;
+            }
+            if (room.phase !== 'lobby') {
+                ws.send(JSON.stringify({ action: 'join_error', message: 'Runde läuft bereits!' }));
+                return;
+            }
+
+            const nameTaken = room.players.some(p => p.name.toLowerCase() === data.name.trim().toLowerCase());
+            if (nameTaken) {
+                ws.send(JSON.stringify({ action: 'join_error', message: 'Name schon vergeben!' }));
+            } else {
+                const player = { id: Date.now().toString() + Math.random().toString().slice(2,5), name: data.name.trim(), team: 0, finishedTime: null, ws: ws };
+                room.players.push(player);
+                ws.roomCode = data.code;
+                ws.playerId = player.id;
+                ws.send(JSON.stringify({ action: 'joined_success', myId: player.id }));
+                broadcastRoom(data.code);
             }
         }
 
-
-        // 3. Handy schickt alle in den Kästchen-Raum (mit X Kästchen)
+        // 3. Handy schickt alle in den Kästchen-Raum -> Raum für neue Spieler sperren!
         else if (data.action === 'goto_team_select' && ws.isHost) {
             const room = rooms[ws.roomCode];
             if (room) {
+                room.phase = 'team_select';
                 room.teamCount = data.teamCount;
                 room.players.forEach(p => { p.team = 0; p.finishedTime = null; });
                 broadcastAll(ws.roomCode, { action: 'phase_team_select', teamCount: room.teamCount });
             }
         }
 
-        // 4. Spieler betritt oder verlässt ein Kästchen im Team-Raum
+        // 4. Spieler betritt oder verlässt ein Kästchen
         else if (data.action === 'set_my_team') {
             const room = rooms[ws.roomCode];
             if (room) {
@@ -61,15 +63,16 @@ wss.on('connection', (ws) => {
             }
         }
 
-        // 5. Handy startet das 3-Level-Rennen
+        // 5. Handy startet das Rennen
         else if (data.action === 'start_race' && ws.isHost) {
             const room = rooms[ws.roomCode];
             if (room) {
+                room.phase = 'racing';
                 broadcastAll(ws.roomCode, { action: 'phase_start_race' });
             }
         }
 
-        // 6. Bewegung & Welt-Objekte (Kisten, Schalter, Levelwechsel)
+        // 6. Bewegung & Welt-Objekte
         else if (data.action === 'world_sync') {
             const room = rooms[ws.roomCode];
             if (!room) return;
@@ -79,7 +82,6 @@ wss.on('connection', (ws) => {
             data.senderId = ws.playerId;
             const msg = JSON.stringify(data);
 
-            // Auch an den Host (Handy) schicken, damit du die Spieler in der Lobby siehst!
             if (room.host && room.host !== ws && !data.inGame) {
                 room.host.send(msg);
             }
@@ -92,7 +94,7 @@ wss.on('connection', (ws) => {
             });
         }
 
-        // 7. Ein Team hat alle 3 Levels geschafft
+        // 7. Team hat alle 3 Levels geschafft
         else if (data.action === 'team_finished') {
             const room = rooms[ws.roomCode];
             if (!room) return;
@@ -118,14 +120,35 @@ wss.on('connection', (ws) => {
             }
         }
 
-        // 8. Handy holt alle zurück in die Anfangslobby
+        // 8. Handy holt alle zurück in die Anfangslobby -> Raum wieder öffnen!
         else if (data.action === 'back_to_lobby' && ws.isHost) {
             const room = rooms[ws.roomCode];
             if (room) {
+                room.phase = 'lobby';
                 room.players.forEach(p => { p.team = 0; p.finishedTime = null; });
                 broadcastRoom(ws.roomCode);
                 broadcastAll(ws.roomCode, { action: 'phase_lobby' });
             }
+        }
+    });
+
+    // NEU: Wenn ein Spieler oder der Host die Verbindung trennt / das Spiel schließt
+    ws.on('close', () => {
+        const code = ws.roomCode;
+        const room = rooms[code];
+        if (!room) return;
+
+        if (ws.isHost) {
+            // Host hat verlassen -> Alle Spieler informieren und Raum komplett löschen!
+            room.players.forEach(p => {
+                p.ws.send(JSON.stringify({ action: 'room_closed' }));
+            });
+            delete rooms[code];
+            console.log(`Raum ${code} geschlossen (Host hat verlassen).`);
+        } else {
+            // Normaler Spieler hat verlassen -> Aus Liste entfernen & allen Bescheid geben!
+            room.players = room.players.filter(p => p.id !== ws.playerId);
+            broadcastRoom(code);
         }
     });
 });
