@@ -1,7 +1,7 @@
 const WebSocket = require('ws');
 const wss = new WebSocket.Server({ port: process.env.PORT || 8080 });
 
-// rooms[code] = { host: ws, phase: 'lobby', teamCount: 2, players: [ {id, name, team, finishedTime, ws} ] }
+// rooms[code] = { host: ws, phase: 'lobby', teamCount: 2, players: [ {id, name, team, finishedTime, deaths, wareHp, ws} ] }
 const rooms = {};
 
 wss.on('connection', (ws) => {
@@ -17,7 +17,7 @@ wss.on('connection', (ws) => {
             ws.send(JSON.stringify({ action: 'room_created', code: code }));
         }
 
-        // 2. iPad tritt Raum bei (prüft Code, ob Lobby noch offen ist & doppelte Namen!)
+        // 2. iPad/Laptop tritt Raum bei (prüft Code, ob Lobby noch offen ist & doppelte Namen!)
         else if (data.action === 'join_room') {
             const room = rooms[data.code];
             if (!room) {
@@ -33,7 +33,15 @@ wss.on('connection', (ws) => {
             if (nameTaken) {
                 ws.send(JSON.stringify({ action: 'join_error', message: 'Name schon vergeben!' }));
             } else {
-                const player = { id: Date.now().toString() + Math.random().toString().slice(2,5), name: data.name.trim(), team: 0, finishedTime: null, ws: ws };
+                const player = {
+                    id: Date.now().toString() + Math.random().toString().slice(2, 5),
+                    name: data.name.trim(),
+                    team: 0,
+                    finishedTime: null,
+                    deaths: 0,
+                    wareHp: 100,
+                    ws: ws
+                };
                 room.players.push(player);
                 ws.roomCode = data.code;
                 ws.playerId = player.id;
@@ -48,7 +56,12 @@ wss.on('connection', (ws) => {
             if (room) {
                 room.phase = 'team_select';
                 room.teamCount = data.teamCount;
-                room.players.forEach(p => { p.team = 0; p.finishedTime = null; });
+                room.players.forEach(p => {
+                    p.team = 0;
+                    p.finishedTime = null;
+                    p.deaths = 0;
+                    p.wareHp = 100;
+                });
                 broadcastAll(ws.roomCode, { action: 'phase_team_select', teamCount: room.teamCount });
             }
         }
@@ -94,7 +107,7 @@ wss.on('connection', (ws) => {
             });
         }
 
-        // 7. Team hat alle 3 Levels geschafft
+        // 7. Team hat alle Levels geschafft (speichert Zeit, Tode und Rest-HP der Ware!)
         else if (data.action === 'team_finished') {
             const room = rooms[ws.roomCode];
             if (!room) return;
@@ -104,6 +117,8 @@ wss.on('connection', (ws) => {
             room.players.forEach(p => {
                 if (p.team === sender.team && p.finishedTime === null) {
                     p.finishedTime = data.time;
+                    p.deaths = data.deaths;
+                    p.wareHp = data.hp;
                 }
             });
 
@@ -125,28 +140,31 @@ wss.on('connection', (ws) => {
             const room = rooms[ws.roomCode];
             if (room) {
                 room.phase = 'lobby';
-                room.players.forEach(p => { p.team = 0; p.finishedTime = null; });
+                room.players.forEach(p => {
+                    p.team = 0;
+                    p.finishedTime = null;
+                    p.deaths = 0;
+                    p.wareHp = 100;
+                });
                 broadcastRoom(ws.roomCode);
                 broadcastAll(ws.roomCode, { action: 'phase_lobby' });
             }
         }
     });
 
-    // NEU: Wenn ein Spieler oder der Host die Verbindung trennt / das Spiel schließt
+    // Wenn ein Spieler oder der Host die Verbindung trennt / das Spiel schließt
     ws.on('close', () => {
         const code = ws.roomCode;
         const room = rooms[code];
         if (!room) return;
 
         if (ws.isHost) {
-            // Host hat verlassen -> Alle Spieler informieren und Raum komplett löschen!
             room.players.forEach(p => {
                 p.ws.send(JSON.stringify({ action: 'room_closed' }));
             });
             delete rooms[code];
             console.log(`Raum ${code} geschlossen (Host hat verlassen).`);
         } else {
-            // Normaler Spieler hat verlassen -> Aus Liste entfernen & allen Bescheid geben!
             room.players = room.players.filter(p => p.id !== ws.playerId);
             broadcastRoom(code);
         }
@@ -156,7 +174,14 @@ wss.on('connection', (ws) => {
 function broadcastRoom(code) {
     const room = rooms[code];
     if (!room) return;
-    const list = room.players.map(p => ({ id: p.id, name: p.name, team: p.team, finishedTime: p.finishedTime }));
+    const list = room.players.map(p => ({
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        finishedTime: p.finishedTime,
+        deaths: p.deaths,
+        wareHp: p.wareHp
+    }));
     broadcastAll(code, { action: 'update_players', players: list });
 }
 
