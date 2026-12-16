@@ -85,7 +85,7 @@ wss.on('connection', (ws) => {
             }
         }
 
-        // 6. Bewegung & Welt-Objekte
+        // 6. Bewegung & Welt-Objekte (Host erhält IMMER alle Live-Bewegungen!)
         else if (data.action === 'world_sync') {
             const room = rooms[ws.roomCode];
             if (!room) return;
@@ -95,7 +95,7 @@ wss.on('connection', (ws) => {
             data.senderId = ws.playerId;
             const msg = JSON.stringify(data);
 
-            if (room.host && room.host !== ws && !data.inGame) {
+            if (room.host && room.host !== ws) {
                 room.host.send(msg);
             }
 
