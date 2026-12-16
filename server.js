@@ -107,7 +107,7 @@ wss.on('connection', (ws) => {
             });
         }
 
-        // 7. Team hat alle Levels geschafft (speichert Zeit, Tode und Rest-HP der Ware!)
+        // 7. Team hat alle Levels geschafft (speichert Zeit, Tode & Rest-HP + schickt Host & Team in End-Lobby!)
         else if (data.action === 'team_finished') {
             const room = rooms[ws.roomCode];
             if (!room) return;
@@ -122,16 +122,28 @@ wss.on('connection', (ws) => {
                 }
             });
 
+            // Fertiges Team UND den Host in die End-Lobby schicken
             const endMsg = JSON.stringify({ action: 'phase_end_lobby' });
+            if (room.host) room.host.send(endMsg);
             room.players.forEach(p => {
                 if (p.team === sender.team) p.ws.send(endMsg);
             });
 
+            // Spielerliste sofort aktualisieren, damit der Team-Zähler beim Host hochzählt!
+            broadcastRoom(ws.roomCode);
+
             const activePlayers = room.players.filter(p => p.team > 0);
             const allFinished = activePlayers.every(p => p.finishedTime !== null);
             if (allFinished) {
-                broadcastRoom(ws.roomCode);
                 broadcastAll(ws.roomCode, { action: 'all_teams_finished' });
+            }
+        }
+
+        // 7b. Host startet die Siegerehrung für alle gleichzeitig
+        else if (data.action === 'start_evaluation' && ws.isHost) {
+            const room = rooms[ws.roomCode];
+            if (room) {
+                broadcastAll(ws.roomCode, { action: 'show_evaluation' });
             }
         }
 
